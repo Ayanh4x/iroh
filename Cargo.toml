@@ -6,6 +6,9 @@ members = [
   "iroh/bench",
   "iroh-relay",
 ]
+# Published crates with small edits for WASI. Consumers take them with
+# `[patch.crates-io]`, from the same commit as iroh.
+exclude = ["iroh-quinn", "iroh-quinn-udp", "netwatch", "ntimestamp", "pkarr"]
 resolver = "2"
 
 [profile.release]
