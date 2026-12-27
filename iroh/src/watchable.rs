@@ -11,10 +11,13 @@
 #[cfg(not(iroh_loom))]
 use std::sync;
 use std::{
-    collections::VecDeque,
+    collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{Arc, Weak},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Weak,
+    },
     task::{self, Poll, Waker},
 };
 
@@ -80,8 +83,10 @@ impl<T: Clone + Eq> Watchable<T> {
 
         // Notify watchers
         if changed {
-            for watcher in self.shared.watchers.lock().expect("poisoned").drain(..) {
-                watcher.wake();
+            // Wake after releasing the lock, see `Shared::watchers`.
+            let watchers = std::mem::take(&mut *self.shared.watchers.lock().expect("poisoned"));
+            for waker in watchers.into_values() {
+                waker.wake();
             }
         }
         ret
@@ -90,6 +95,7 @@ impl<T: Clone + Eq> Watchable<T> {
     /// Creates a [`Watcher`] allowing the value to be observed, but not modified.
     pub fn watch(&self) -> Watcher<T> {
         Watcher {
+            id: next_watcher_id(),
             epoch: self.shared.state.read().expect("poisoned").epoch,
             shared: Arc::downgrade(&self.shared),
         }
@@ -109,10 +115,35 @@ impl<T: Clone + Eq> Watchable<T> {
 /// it'll miss in-between values.
 /// When the thread changing the [`Watchable`] pauses updating, the [`Watcher`] will always
 /// end up reporting the most recent state eventually.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Watcher<T> {
+    /// Key of this watcher's waker in [`Shared::watchers`].
+    id: u64,
     epoch: u64,
     shared: Weak<Shared<T>>,
+}
+
+impl<T> Clone for Watcher<T> {
+    fn clone(&self) -> Self {
+        Self {
+            id: next_watcher_id(),
+            epoch: self.epoch,
+            shared: self.shared.clone(),
+        }
+    }
+}
+
+impl<T> Drop for Watcher<T> {
+    fn drop(&mut self) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        // Bound to a variable to drop the waker after the lock, see `Shared::watchers`.
+        let _waker = match shared.watchers.lock() {
+            Ok(mut watchers) => watchers.remove(&self.id),
+            Err(_) => None,
+        };
+    }
 }
 
 impl<T: Clone + Eq> Watcher<T> {
@@ -205,7 +236,7 @@ impl<T: Clone + Eq> Future for WatchNextFut<'_, T> {
         let Some(shared) = self.watcher.shared.upgrade() else {
             return Poll::Ready(Err(Disconnected));
         };
-        match shared.poll_next(cx, self.watcher.epoch) {
+        match shared.poll_next(cx, self.watcher.id, self.watcher.epoch) {
             Poll::Pending => Poll::Pending,
             Poll::Ready((current_epoch, value)) => {
                 self.watcher.epoch = current_epoch;
@@ -236,7 +267,8 @@ impl<T: Clone + Eq> Future for WatchInitializedFut<'_, T> {
             let Some(shared) = self.watcher.shared.upgrade() else {
                 return Poll::Ready(Err(Disconnected));
             };
-            let (epoch, value) = n0_future::ready!(shared.poll_next(cx, self.watcher.epoch));
+            let (epoch, value) =
+                n0_future::ready!(shared.poll_next(cx, self.watcher.id, self.watcher.epoch));
             self.watcher.epoch = epoch;
 
             if let Some(value) = value {
@@ -265,7 +297,7 @@ impl<T: Clone + Eq> Stream for WatcherStream<T> {
         let Some(shared) = self.watcher.shared.upgrade() else {
             return Poll::Ready(None);
         };
-        match shared.poll_next(cx, self.watcher.epoch) {
+        match shared.poll_next(cx, self.watcher.id, self.watcher.epoch) {
             Poll::Pending => Poll::Pending,
             Poll::Ready((epoch, value)) => {
                 self.watcher.epoch = epoch;
@@ -286,12 +318,22 @@ pub struct Disconnected;
 const INITIAL_EPOCH: u64 = 1;
 const PRE_INITIAL_EPOCH: u64 = 0;
 
+/// Returns a process-wide unique ID for a new [`Watcher`].
+fn next_watcher_id() -> u64 {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
 /// The shared state for a [`Watchable`].
 #[derive(Debug, Default)]
 struct Shared<T> {
     /// The value to be watched and its current epoch.
     state: RwLock<State<T>>,
-    watchers: Mutex<VecDeque<Waker>>,
+    /// The wakers of all pending [`Watcher`]s, at most one for each.
+    ///
+    /// Never wake or drop a [`Waker`] while holding this lock: that can drop a task which
+    /// owns a [`Watcher`], and dropping a [`Watcher`] takes this lock.
+    watchers: Mutex<HashMap<u64, Waker>>,
 }
 
 #[derive(Debug)]
@@ -315,7 +357,12 @@ impl<T: Clone> Shared<T> {
         self.state.read().expect("poisoned").value.clone()
     }
 
-    fn poll_next(&self, cx: &mut task::Context<'_>, last_epoch: u64) -> Poll<(u64, T)> {
+    fn poll_next(
+        &self,
+        cx: &mut task::Context<'_>,
+        watcher_id: u64,
+        last_epoch: u64,
+    ) -> Poll<(u64, T)> {
         {
             let state = self.state.read().expect("poisoned");
             let epoch = state.epoch;
@@ -327,10 +374,15 @@ impl<T: Clone> Shared<T> {
             }
         }
 
-        self.watchers
+        // Replaces the waker of this watcher's last poll. A watcher that is polled again
+        // without a change, for example next to a timer, would otherwise add one each time.
+        let waker = cx.waker().to_owned();
+        let previous = self
+            .watchers
             .lock()
             .expect("poisoned")
-            .push_back(cx.waker().to_owned());
+            .insert(watcher_id, waker);
+        drop(previous);
 
         #[cfg(iroh_loom)]
         loom::thread::yield_now();
@@ -440,6 +492,63 @@ mod tests {
         while let Some(res) = tasks.join_next().await {
             res.expect("task failed");
         }
+    }
+
+    #[tokio::test]
+    async fn test_pending_watcher_stores_one_waker() {
+        let watchable = Watchable::new(0u8);
+        let stored = || watchable.shared.watchers.lock().unwrap().len();
+
+        let mut watcher = watchable.watch();
+        for _ in 0..100 {
+            let poll = n0_future::future::poll_once(watcher.updated()).await;
+            assert!(poll.is_none());
+        }
+        assert_eq!(stored(), 1);
+
+        // A clone waits on its own.
+        let mut clone = watcher.clone();
+        assert!(n0_future::future::poll_once(clone.updated())
+            .await
+            .is_none());
+        assert_eq!(stored(), 2);
+
+        // A dropped watcher leaves nothing behind.
+        drop(watcher);
+        assert_eq!(stored(), 1);
+
+        watchable.set(1).unwrap();
+        assert_eq!(stored(), 0);
+        assert_eq!(clone.updated().await.unwrap(), 1);
+    }
+
+    /// Dropping the last waker of a task drops the task, and with it the watcher it owns.
+    #[test]
+    fn test_waker_owning_a_watcher_does_not_deadlock() {
+        struct OwnsWatcher(#[allow(dead_code)] Mutex<Option<Watcher<u8>>>);
+        impl task::Wake for OwnsWatcher {
+            fn wake(self: Arc<Self>) {}
+        }
+
+        let watchable = Watchable::new(0u8);
+        let mut watcher = watchable.watch();
+        let mut poll_with_new_waker = || {
+            let owner = Arc::new(OwnsWatcher(Mutex::new(Some(watchable.watch()))));
+            let waker = Waker::from(owner);
+            let mut cx = task::Context::from_waker(&waker);
+            assert!(Pin::new(&mut watcher.updated()).poll(&mut cx).is_pending());
+        };
+        poll_with_new_waker();
+        // Replaces, and so drops, the first waker.
+        poll_with_new_waker();
+        // Wakes and drops the second one.
+        watchable.set(1).unwrap();
+        poll_once_ready(&mut watcher);
+    }
+
+    fn poll_once_ready(watcher: &mut Watcher<u8>) {
+        let mut cx = task::Context::from_waker(Waker::noop());
+        assert!(Pin::new(&mut watcher.updated()).poll(&mut cx).is_ready());
     }
 
     #[test]
