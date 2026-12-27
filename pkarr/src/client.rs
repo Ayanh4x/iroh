@@ -2,9 +2,9 @@
 
 macro_rules! cross_debug {
     ($($arg:tt)*) => {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
         log::debug!($($arg)*);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
         tracing::debug!($($arg)*);
     };
 }

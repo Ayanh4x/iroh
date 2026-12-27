@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(public_key.verifying_key().as_bytes(), &expected);
     }
 
-    #[cfg(all(not(target_family = "wasm"), feature = "tls"))]
+    #[cfg(all(not(all(target_family = "wasm", not(target_os = "wasi"))), feature = "tls"))]
     #[test]
     fn pkcs8() {
         let str = "yg4gxe7z1r7mr6orids9fh95y7gxhdsxjqi6nngsxxtakqaxr5no";
@@ -578,7 +578,7 @@ mod tests {
         )
     }
 
-    #[cfg(all(not(target_family = "wasm"), feature = "tls"))]
+    #[cfg(all(not(all(target_family = "wasm", not(target_os = "wasi"))), feature = "tls"))]
     #[test]
     fn certificate() {
         use rustls::SignatureAlgorithm;

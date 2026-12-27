@@ -48,6 +48,27 @@ pub(crate) use key_cache::KeyCache;
 pub mod dns;
 pub mod node_info;
 
+#[cfg(target_os = "wasi")]
+static CRYPTO_PROVIDER: std::sync::OnceLock<std::sync::Arc<rustls::crypto::CryptoProvider>> =
+    std::sync::OnceLock::new();
+
+/// Sets the rustls provider of all connections. Must run before the first one.
+///
+/// Pure Rust crypto is slow in a wasm interpreter, so an embedder can offer its own.
+#[cfg(target_os = "wasi")]
+pub fn set_crypto_provider(provider: rustls::crypto::CryptoProvider) {
+    let _ = CRYPTO_PROVIDER.set(provider.into());
+}
+
+/// The rustls provider of all connections: ring, or on WASI what was set before.
+pub fn crypto_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    #[cfg(target_os = "wasi")]
+    if let Some(provider) = CRYPTO_PROVIDER.get() {
+        return provider.clone();
+    }
+    rustls::crypto::ring::default_provider().into()
+}
+
 pub use protos::relay::MAX_PACKET_SIZE;
 
 pub use self::{

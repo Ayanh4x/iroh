@@ -18,8 +18,10 @@ mod android;
 mod bsd;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(wasm_browser)]
+#[cfg(all(wasm_browser, target_os = "unknown"))]
 mod wasm_browser;
+#[cfg(target_os = "wasi")]
+pub mod wasi;
 #[cfg(target_os = "windows")]
 mod windows;
 

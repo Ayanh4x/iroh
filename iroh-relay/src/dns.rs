@@ -17,6 +17,9 @@ use url::Url;
 
 use crate::node_info::NodeInfo;
 
+#[cfg(target_os = "wasi")]
+mod wasi;
+
 /// The n0 testing DNS node origin, for production.
 pub const N0_DNS_NODE_ORIGIN_PROD: &str = "dns.iroh.link";
 /// The n0 testing DNS node origin, for testing.
@@ -24,7 +27,12 @@ pub const N0_DNS_NODE_ORIGIN_STAGING: &str = "staging-dns.iroh.link";
 
 /// The DNS resolver used throughout `iroh`.
 #[derive(Debug, Clone)]
-pub struct DnsResolver(TokioResolver);
+pub struct DnsResolver(Resolver);
+
+#[cfg(target_os = "wasi")]
+use self::wasi::{read_system_conf, Resolver};
+#[cfg(not(target_os = "wasi"))]
+use hickory_resolver::{system_conf::read_system_conf, TokioResolver as Resolver};
 
 impl DnsResolver {
     /// Create a new DNS resolver with sensible cross-platform defaults.
@@ -33,31 +41,10 @@ impl DnsResolver {
     /// This does not work at least on some Androids, therefore we fallback
     /// to the default `ResolverConfig` which uses eg. to google's `8.8.8.8` or `8.8.4.4`.
     pub fn new() -> Self {
-        let (system_config, mut options) =
-            hickory_resolver::system_conf::read_system_conf().unwrap_or_default();
-
-        // Copy all of the system config, but strip the bad windows nameservers.  Unfortunately
-        // there is no easy way to do this.
-        let mut config = hickory_resolver::config::ResolverConfig::new();
-        if let Some(name) = system_config.domain() {
-            config.set_domain(name.clone());
-        }
-        for name in system_config.search() {
-            config.add_search(name.clone());
-        }
-        for nameserver_cfg in system_config.name_servers() {
-            if !WINDOWS_BAD_SITE_LOCAL_DNS_SERVERS.contains(&nameserver_cfg.socket_addr.ip()) {
-                config.add_name_server(nameserver_cfg.clone());
-            }
-        }
-
-        // see [`DnsResolver::lookup_ipv4_ipv6`] for info on why we avoid `LookupIpStrategy::Ipv4AndIpv6`
-        options.ip_strategy = hickory_resolver::config::LookupIpStrategy::Ipv4thenIpv6;
-
-        let mut builder =
-            TokioResolver::builder_with_config(config, TokioConnectionProvider::default());
-        *builder.options_mut() = options;
-        DnsResolver(builder.build())
+        #[cfg(not(target_os = "wasi"))]
+        return DnsResolver(system_resolver());
+        #[cfg(target_os = "wasi")]
+        return DnsResolver(Resolver::system());
     }
 
     /// Create a new DNS resolver configured with a single UDP DNS nameserver.
@@ -71,7 +58,7 @@ impl DnsResolver {
 
         let builder =
             TokioResolver::builder_with_config(config, TokioConnectionProvider::default());
-        DnsResolver(builder.build())
+        DnsResolver::from(builder.build())
     }
 
     /// Removes all entries from the cache.
@@ -270,6 +257,34 @@ impl DnsResolver {
     }
 }
 
+/// Creates a resolver from the system's configuration, see [`DnsResolver::new`].
+fn system_resolver() -> TokioResolver {
+    let (system_config, mut options) = read_system_conf().unwrap_or_default();
+
+    // Copy all of the system config, but strip the bad windows nameservers.  Unfortunately
+    // there is no easy way to do this.
+    let mut config = hickory_resolver::config::ResolverConfig::new();
+    if let Some(name) = system_config.domain() {
+        config.set_domain(name.clone());
+    }
+    for name in system_config.search() {
+        config.add_search(name.clone());
+    }
+    for nameserver_cfg in system_config.name_servers() {
+        if !WINDOWS_BAD_SITE_LOCAL_DNS_SERVERS.contains(&nameserver_cfg.socket_addr.ip()) {
+            config.add_name_server(nameserver_cfg.clone());
+        }
+    }
+
+    // see [`DnsResolver::lookup_ipv4_ipv6`] for info on why we avoid `LookupIpStrategy::Ipv4AndIpv6`
+    options.ip_strategy = hickory_resolver::config::LookupIpStrategy::Ipv4thenIpv6;
+
+    let mut builder =
+        TokioResolver::builder_with_config(config, TokioConnectionProvider::default());
+    *builder.options_mut() = options;
+    builder.build()
+}
+
 impl Default for DnsResolver {
     fn default() -> Self {
         Self::new()
@@ -278,6 +293,8 @@ impl Default for DnsResolver {
 
 impl From<TokioResolver> for DnsResolver {
     fn from(resolver: TokioResolver) -> Self {
+        #[cfg(target_os = "wasi")]
+        let resolver = Resolver::fixed(resolver);
         DnsResolver(resolver)
     }
 }

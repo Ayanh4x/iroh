@@ -83,14 +83,12 @@ impl TlsConfig {
         alpn_protocols: Vec<Vec<u8>>,
         keylog: bool,
     ) -> QuicClientConfig {
-        let mut crypto = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(verifier::PROTOCOL_VERSIONS)
-        .expect("version supported by ring")
-        .dangerous()
-        .with_custom_certificate_verifier(self.server_verifier.clone())
-        .with_client_cert_resolver(self.cert_resolver.clone());
+        let mut crypto = rustls::ClientConfig::builder_with_provider(iroh_relay::crypto_provider())
+            .with_protocol_versions(verifier::PROTOCOL_VERSIONS)
+            .expect("version supported by ring")
+            .dangerous()
+            .with_custom_certificate_verifier(self.server_verifier.clone())
+            .with_client_cert_resolver(self.cert_resolver.clone());
         crypto.alpn_protocols = alpn_protocols;
 
         // TODO: enable/disable 0-RTT/storing tickets
@@ -117,13 +115,11 @@ impl TlsConfig {
         alpn_protocols: Vec<Vec<u8>>,
         keylog: bool,
     ) -> QuicServerConfig {
-        let mut crypto = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(verifier::PROTOCOL_VERSIONS)
-        .expect("fixed config")
-        .with_client_cert_verifier(self.client_verifier.clone())
-        .with_cert_resolver(self.cert_resolver.clone());
+        let mut crypto = rustls::ServerConfig::builder_with_provider(iroh_relay::crypto_provider())
+            .with_protocol_versions(verifier::PROTOCOL_VERSIONS)
+            .expect("fixed config")
+            .with_client_cert_verifier(self.client_verifier.clone())
+            .with_cert_resolver(self.cert_resolver.clone());
         crypto.alpn_protocols = alpn_protocols;
         if keylog {
             warn!("enabling SSLKEYLOGFILE for TLS pre-master keys");

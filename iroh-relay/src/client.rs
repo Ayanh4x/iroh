@@ -319,14 +319,12 @@ pub fn make_dangerous_client_config() -> rustls::ClientConfig {
     warn!(
         "Insecure config: SSL certificates from relay servers will be trusted without verification"
     );
-    rustls::client::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .expect("protocols supported by ring")
-    .dangerous()
-    .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
-    .with_no_client_auth()
+    rustls::client::ClientConfig::builder_with_provider(crate::crypto_provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("protocols supported by ring")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
+        .with_no_client_auth()
 }
 
 /// Used to allow self signed certificates in tests

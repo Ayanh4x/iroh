@@ -19,8 +19,10 @@ use super::android as os;
 use super::bsd as os;
 #[cfg(target_os = "linux")]
 use super::linux as os;
-#[cfg(wasm_browser)]
+#[cfg(all(wasm_browser, target_os = "unknown"))]
 use super::wasm_browser as os;
+#[cfg(target_os = "wasi")]
+use super::wasi as os;
 #[cfg(target_os = "windows")]
 use super::windows as os;
 use crate::interfaces::State;

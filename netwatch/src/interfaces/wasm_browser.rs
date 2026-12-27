@@ -1,5 +1,6 @@
 use std::{collections::HashMap, fmt};
 
+#[cfg(target_os = "unknown")]
 use js_sys::{JsString, Reflect};
 
 pub const BROWSER_INTERFACE: &str = "browserif";
@@ -25,6 +26,10 @@ impl Interface {
         }
     }
 
+    #[cfg(target_os = "wasi")]
+    fn is_up() -> Option<bool> { None }
+
+    #[cfg(target_os = "unknown")]
     fn is_up() -> Option<bool> {
         let navigator = Reflect::get(
             js_sys::global().as_ref(),
@@ -110,7 +115,10 @@ impl State {
             have_v4,
             have_v6,
             is_expensive: false,
+            #[cfg(target_os = "unknown")]
             default_route_interface: Some(BROWSER_INTERFACE.to_string()),
+            #[cfg(target_os = "wasi")]
+            default_route_interface: Some(crate::netmon::wasi::network_name()),
             http_proxy: None,
             pac: None,
         }

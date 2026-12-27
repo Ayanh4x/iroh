@@ -148,7 +148,7 @@ impl Endpoint {
                 .collect::<Vec<_>>();
         }
 
-        if cfg!(target_arch = "wasm32") {
+        if cfg!(all(target_arch = "wasm32", not(target_os = "wasi"))) {
             vec![]
         } else {
             format!("{}:{}", self.target, self.port)
@@ -213,7 +213,7 @@ fn shuffle<T>(slice: &mut [T]) {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(all(target_arch = "wasm32", not(target_os = "wasi")))))]
 mod tests {
     use super::*;
 

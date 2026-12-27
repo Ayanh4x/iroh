@@ -39,9 +39,9 @@ impl crate::Client {
         match stream.next().await {
             Some(endpoint) => Ok(endpoint),
             None => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
                 tracing::trace!(?qname, "failed to resolve endpoint");
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
                 log::trace!("failed to resolve endpoint {qname}");
 
                 Err(CouldNotResolveEndpoint)
@@ -92,9 +92,9 @@ impl crate::Client {
                             depth += 1;
                             let endpoints = Endpoint::parse(&signed_packet, current, https);
 
-                            #[cfg(not(target_arch = "wasm32"))]
+                            #[cfg(not(all(target_arch = "wasm32", not(target_os = "wasi"))))]
                             tracing::trace!(?qname, ?depth, ?endpoints, "resolved endpoints");
-                            #[cfg(target_arch = "wasm32")]
+                            #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
                             log::trace!("resolved endpoints qname: {qname}, depth: {depth}, endpoints: {:?}", endpoints);
 
                             stack.extend(endpoints);
@@ -121,7 +121,7 @@ impl std::fmt::Display for CouldNotResolveEndpoint {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(all(target_arch = "wasm32", not(target_os = "wasi")))))]
 mod tests {
 
     use crate::dns::rdata::SVCB;

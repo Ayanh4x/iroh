@@ -1875,13 +1875,12 @@ impl Handle {
         // create a client config for the endpoint to use for QUIC address discovery
         let root_store =
             rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let client_config = rustls::client::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("ring supports these")
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
+        let client_config =
+            rustls::client::ClientConfig::builder_with_provider(iroh_relay::crypto_provider())
+                .with_safe_default_protocol_versions()
+                .expect("ring supports these")
+                .with_root_certificates(root_store)
+                .with_no_client_auth();
 
         #[cfg(all(not(wasm_browser), not(feature = "no_holepunch")))]
         let quic_config = Some(QuicConfig {
@@ -2814,9 +2813,19 @@ impl Actor {
                     let LocalAddresses {
                         regular: mut ips,
                         loopback,
-                    } = tokio::task::spawn_blocking(LocalAddresses::new)
-                        .await
-                        .expect("spawn panicked");
+                    } = {
+                        // No second thread there, and no interfaces to list.
+                        #[cfg(target_os = "wasi")]
+                        {
+                            LocalAddresses::new()
+                        }
+                        #[cfg(not(target_os = "wasi"))]
+                        {
+                            tokio::task::spawn_blocking(LocalAddresses::new)
+                                .await
+                                .expect("spawn panicked")
+                        }
+                    };
                     if ips.is_empty() && addrs.is_empty() {
                         // Include loopback addresses only if there are no other interfaces
                         // or public addresses, this allows testing offline.

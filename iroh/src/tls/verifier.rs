@@ -54,6 +54,26 @@ static SUPPORTED_SIG_ALGS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms
     ],
 };
 
+/// The algorithms that check a signature made with a raw public key.
+///
+/// On WASI the provider that the embedder set does the work, but only for what is supported here.
+fn raw_key_algorithms(
+    dss: &DigitallySignedStruct,
+) -> Result<WebPkiSupportedAlgorithms, rustls::Error> {
+    #[cfg(target_os = "wasi")]
+    {
+        if !SUPPORTED_SIG_ALGS.supported_schemes().contains(&dss.scheme) {
+            return Err(rustls::PeerMisbehaved::SignedHandshakeWithUnadvertisedSigScheme.into());
+        }
+        Ok(iroh_relay::crypto_provider().signature_verification_algorithms)
+    }
+    #[cfg(not(target_os = "wasi"))]
+    {
+        let _ = dss;
+        Ok(SUPPORTED_SIG_ALGS)
+    }
+}
+
 /// Implementation of the `rustls` certificate verification traits
 ///
 /// Only TLS 1.3 is supported. TLS 1.2 should be disabled in the configuration of `rustls`.
@@ -170,7 +190,7 @@ impl ServerCertVerifier for ServerCertificateVerifier {
                 message,
                 &SubjectPublicKeyInfoDer::from(cert.as_ref()),
                 dss,
-                &SUPPORTED_SIG_ALGS,
+                &raw_key_algorithms(dss)?,
             ),
         }
     }
@@ -269,7 +289,7 @@ impl ClientCertVerifier for ClientCertificateVerifier {
                 message,
                 &SubjectPublicKeyInfoDer::from(cert.as_ref()),
                 dss,
-                &SUPPORTED_SIG_ALGS,
+                &raw_key_algorithms(dss)?,
             ),
         }
     }

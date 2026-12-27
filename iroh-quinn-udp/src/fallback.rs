@@ -62,10 +62,21 @@ impl UdpSocketState {
         // same layout, that of `iovec`/`WSABUF`. Furthermore `recv_vectored`
         // promises to not write unitialised bytes to the `bufs` and pass it
         // directly to the `recvmsg` system call, so this is safe.
-        let bufs = unsafe {
-            &mut *(bufs as *mut [IoSliceMut<'_>] as *mut [socket2::MaybeUninitSlice<'_>])
+        #[cfg(not(target_os = "wasi"))]
+        let (len, addr) = {
+            let bufs = unsafe {
+                &mut *(bufs as *mut [IoSliceMut<'_>] as *mut [socket2::MaybeUninitSlice<'_>])
+            };
+            let (len, _flags, addr) = socket.0.recv_from_vectored(bufs)?;
+            (len, addr)
         };
-        let (len, _flags, addr) = socket.0.recv_from_vectored(bufs)?;
+        #[cfg(target_os = "wasi")]
+        let (len, addr) = {
+            let b: &mut [u8] = &mut bufs[0];
+            socket
+                .0
+                .recv_from(unsafe { &mut *(b as *mut [u8] as *mut [std::mem::MaybeUninit<u8>]) })?
+        };
         meta[0] = RecvMeta {
             len,
             stride: len,
@@ -96,7 +107,8 @@ fn send(socket: UdpSockRef<'_>, transmit: &Transmit<'_>) -> io::Result<()> {
     socket.0.send_to(
         transmit.contents,
         &socket2::SockAddr::from(transmit.destination),
-    )
+    )?;
+    Ok(())
 }
 
 pub(crate) const BATCH_SIZE: usize = 1;

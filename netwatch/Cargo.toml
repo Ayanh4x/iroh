@@ -125,21 +125,21 @@ version = "0.12.0"
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.netlink-sys]
 version = "0.8.7"
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.libc]
+[target.'cfg(not(all(target_family = "wasm", any(target_os = "unknown", target_os = "wasi"))))'.dependencies.libc]
 version = "0.2.139"
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.netdev]
+[target.'cfg(not(all(target_family = "wasm", any(target_os = "unknown", target_os = "wasi"))))'.dependencies.netdev]
 version = "0.38.1"
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.quinn-udp]
+[target.'cfg(not(all(target_family = "wasm", any(target_os = "unknown", target_os = "wasi"))))'.dependencies.quinn-udp]
 version = "0.5.5"
 package = "iroh-quinn-udp"
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.socket2]
+[target.'cfg(not(all(target_family = "wasm", any(target_os = "unknown", target_os = "wasi"))))'.dependencies.socket2]
 version = "0.6"
 features = ["all"]
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.tokio]
+[target.'cfg(not(all(target_family = "wasm", any(target_os = "unknown", target_os = "wasi"))))'.dependencies.tokio]
 version = "1"
 features = [
     "io-util",
@@ -154,7 +154,7 @@ features = [
     "time",
 ]
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dev-dependencies.tokio]
+[target.'cfg(not(all(target_family = "wasm", any(target_os = "unknown", target_os = "wasi"))))'.dev-dependencies.tokio]
 version = "1"
 features = [
     "io-util",

@@ -179,7 +179,7 @@ impl Keypair {
         CertifiedKey::new(vec![client_public_key_as_cert], client_private_key)
     }
 
-    #[cfg(all(not(target_family = "wasm"), feature = "tls"))]
+    #[cfg(all(not(all(target_family = "wasm", not(target_os = "wasi"))), feature = "tls"))]
     /// Create a [rustls::ServerConfig] using this keypair as a RawPublicKey certificate according to [RFC 7250](https://tools.ietf.org/html/rfc7250)
     pub fn to_rpk_rustls_server_config(&self) -> ServerConfig {
         let cert_resolver =
