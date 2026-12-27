@@ -11,8 +11,10 @@ use super::android as os;
 use super::bsd as os;
 #[cfg(target_os = "linux")]
 use super::linux as os;
-#[cfg(any(posix_minimal, illumos))]
+#[cfg(any(all(posix_minimal, not(target_os = "wasi")), illumos))]
 use super::noop as os;
+#[cfg(target_os = "wasi")]
+use super::wasi as os;
 #[cfg(wasm_browser)]
 use super::wasm_browser as os;
 #[cfg(target_os = "windows")]

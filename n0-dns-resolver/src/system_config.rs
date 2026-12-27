@@ -15,7 +15,7 @@ mod android;
 #[cfg(target_vendor = "apple")]
 mod apple;
 mod hosts;
-#[cfg(all(unix, not(any(target_os = "android", target_vendor = "apple"))))]
+#[cfg(all(any(unix, target_os = "wasi"), not(any(target_os = "android", target_vendor = "apple"))))]
 mod unix;
 #[cfg(windows)]
 mod windows;
@@ -27,7 +27,7 @@ use android::read_system_dns;
 #[cfg(target_vendor = "apple")]
 use apple::read_system_dns;
 pub(crate) use hosts::Hosts;
-#[cfg(all(unix, not(any(target_os = "android", target_vendor = "apple"))))]
+#[cfg(all(any(unix, target_os = "wasi"), not(any(target_os = "android", target_vendor = "apple"))))]
 use unix::read_system_dns;
 #[cfg(windows)]
 use windows::read_system_dns;

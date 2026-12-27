@@ -15,6 +15,9 @@ pub(super) async fn get_state() -> State {
         have_v6: false,
         have_v4: true,
         is_expensive: false,
+        #[cfg(target_os = "wasi")]
+        default_route_interface: Some(crate::netmon::wasi::network_name()),
+        #[cfg(not(target_os = "wasi"))]
         default_route_interface: None,
         last_unsuspend: None,
     }

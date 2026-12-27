@@ -12,8 +12,10 @@ mod android;
 mod bsd;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(any(posix_minimal, illumos))]
+#[cfg(any(all(posix_minimal, not(target_os = "wasi")), illumos))]
 mod noop;
+#[cfg(target_os = "wasi")]
+pub mod wasi;
 #[cfg(wasm_browser)]
 mod wasm_browser;
 #[cfg(target_os = "windows")]

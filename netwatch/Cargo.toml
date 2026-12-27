@@ -182,10 +182,10 @@ features = [
     "test-util",
 ]
 
-[target.'cfg(not(any(target_os = "espidf", all(target_family = "wasm", target_os = "unknown"))))'.dependencies.netdev]
+[target.'cfg(not(any(target_os = "espidf", target_os = "wasi", all(target_family = "wasm", target_os = "unknown"))))'.dependencies.netdev]
 version = "0.48.1"
 
-[target.'cfg(not(any(target_os = "espidf", all(target_family = "wasm", target_os = "unknown"))))'.dependencies.tokio]
+[target.'cfg(not(any(target_os = "espidf", target_os = "wasi", all(target_family = "wasm", target_os = "unknown"))))'.dependencies.tokio]
 version = "1"
 features = [
     "fs",

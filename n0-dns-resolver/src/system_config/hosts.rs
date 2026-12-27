@@ -166,7 +166,7 @@ impl Hosts {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "wasi"))]
 fn hosts_path() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from("/etc/hosts"))
 }
@@ -177,7 +177,7 @@ fn hosts_path() -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(&system_root).join("System32\\drivers\\etc\\hosts"))
 }
 
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(any(unix, windows, target_os = "wasi")))]
 fn hosts_path() -> Option<std::path::PathBuf> {
     None
 }

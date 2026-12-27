@@ -1,4 +1,4 @@
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "wasi"))]
 use std::os::fd::{AsFd, BorrowedFd};
 #[cfg(windows)]
 use std::os::windows::io::{AsSocket, BorrowedSocket};
@@ -78,7 +78,7 @@ fn set_recv_anyif(socket: &socket2::Socket) -> io::Result<()> {
 #[derive(Debug)]
 pub struct SocketRef<'a>(&'a socket2::Socket);
 
-#[cfg(unix)]
+#[cfg(any(unix, target_os = "wasi"))]
 impl AsFd for SocketRef<'_> {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()
@@ -311,14 +311,20 @@ impl UdpSocket {
         self.wake_all();
         if let Some((sock, _)) = socket {
             let std_sock = sock.into_std();
-            let res = tokio::runtime::Handle::current()
-                .spawn_blocking(move || {
-                    // Calls libc::close, which can block
-                    drop(std_sock);
-                })
-                .await;
-            if let Err(err) = res {
-                warn!("failed to close socket: {:?}", err);
+            // No second thread there, and nothing to wait for.
+            #[cfg(target_os = "wasi")]
+            drop(std_sock);
+            #[cfg(not(target_os = "wasi"))]
+            {
+                let res = tokio::runtime::Handle::current()
+                    .spawn_blocking(move || {
+                        // Calls libc::close, which can block
+                        drop(std_sock);
+                    })
+                    .await;
+                if let Err(err) = res {
+                    warn!("failed to close socket: {:?}", err);
+                }
             }
         }
     }
@@ -1058,6 +1064,9 @@ impl Drop for UdpSocket {
             // No wakeup after dropping write lock here, since we're getting dropped.
             // this will be empty if `close` was called before
             let std_sock = socket.into_std();
+            #[cfg(target_os = "wasi")]
+            drop((std_sock, handle));
+            #[cfg(not(target_os = "wasi"))]
             handle.spawn_blocking(move || {
                 // Calls libc::close, which can block
                 drop(std_sock);
