@@ -27,12 +27,32 @@ pub const N0_DNS_NODE_ORIGIN_STAGING: &str = "staging-dns.iroh.link";
 
 /// The DNS resolver used throughout `iroh`.
 #[derive(Debug, Clone)]
-pub struct DnsResolver(Resolver);
+pub struct DnsResolver {
+    resolver: Resolver,
+    addr_lookup: AddrLookup,
+}
 
 #[cfg(target_os = "wasi")]
 use self::wasi::{read_system_conf, Resolver};
 #[cfg(not(target_os = "wasi"))]
 use hickory_resolver::{system_conf::read_system_conf, TokioResolver as Resolver};
+
+/// Who resolves host names to addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddrLookup {
+    /// The hickory resolver, like every other record type.
+    Hickory,
+    /// The operating system's resolver (`getaddrinfo`).
+    ///
+    /// Android has no `/etc/resolv.conf`, so hickory falls back to public
+    /// nameservers there, IPv6 ones included. On a network that drops IPv6,
+    /// lookups of relay hosts then time out and no relay can be reached.
+    /// Android's own resolver uses the active network's DNS, and Private DNS
+    /// when the user turned it on.
+    #[cfg(not(target_os = "wasi"))]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    System,
+}
 
 impl DnsResolver {
     /// Create a new DNS resolver with sensible cross-platform defaults.
@@ -42,9 +62,19 @@ impl DnsResolver {
     /// to the default `ResolverConfig` which uses eg. to google's `8.8.8.8` or `8.8.4.4`.
     pub fn new() -> Self {
         #[cfg(not(target_os = "wasi"))]
-        return DnsResolver(system_resolver());
+        return DnsResolver {
+            resolver: system_resolver(),
+            addr_lookup: if cfg!(target_os = "android") && read_system_conf().is_err() {
+                AddrLookup::System
+            } else {
+                AddrLookup::Hickory
+            },
+        };
         #[cfg(target_os = "wasi")]
-        return DnsResolver(Resolver::system());
+        return DnsResolver {
+            resolver: Resolver::system(),
+            addr_lookup: AddrLookup::Hickory,
+        };
     }
 
     /// Create a new DNS resolver configured with a single UDP DNS nameserver.
@@ -63,13 +93,13 @@ impl DnsResolver {
 
     /// Removes all entries from the cache.
     pub fn clear_cache(&self) {
-        self.0.clear_cache();
+        self.resolver.clear_cache();
     }
 
     /// Lookup a TXT record.
     pub async fn lookup_txt(&self, host: impl ToString, timeout: Duration) -> Result<TxtLookup> {
         let host = host.to_string();
-        let res = time::timeout(timeout, self.0.txt_lookup(host)).await??;
+        let res = time::timeout(timeout, self.resolver.txt_lookup(host)).await??;
         Ok(TxtLookup(res))
     }
 
@@ -80,8 +110,16 @@ impl DnsResolver {
         timeout: Duration,
     ) -> Result<impl Iterator<Item = IpAddr>> {
         let host = host.to_string();
-        let addrs = time::timeout(timeout, self.0.ipv4_lookup(host)).await??;
-        Ok(addrs.into_iter().map(|ip| IpAddr::V4(ip.0)))
+        let addrs: Vec<IpAddr> = match self.addr_lookup {
+            AddrLookup::Hickory => time::timeout(timeout, self.resolver.ipv4_lookup(host))
+                .await??
+                .into_iter()
+                .map(|ip| IpAddr::V4(ip.0))
+                .collect(),
+            #[cfg(not(target_os = "wasi"))]
+            AddrLookup::System => system_lookup(host, false, timeout).await?,
+        };
+        Ok(addrs.into_iter())
     }
 
     /// Perform an ipv6 lookup with a timeout.
@@ -91,8 +129,16 @@ impl DnsResolver {
         timeout: Duration,
     ) -> Result<impl Iterator<Item = IpAddr>> {
         let host = host.to_string();
-        let addrs = time::timeout(timeout, self.0.ipv6_lookup(host)).await??;
-        Ok(addrs.into_iter().map(|ip| IpAddr::V6(ip.0)))
+        let addrs: Vec<IpAddr> = match self.addr_lookup {
+            AddrLookup::Hickory => time::timeout(timeout, self.resolver.ipv6_lookup(host))
+                .await??
+                .into_iter()
+                .map(|ip| IpAddr::V6(ip.0))
+                .collect(),
+            #[cfg(not(target_os = "wasi"))]
+            AddrLookup::System => system_lookup(host, true, timeout).await?,
+        };
+        Ok(addrs.into_iter())
     }
 
     /// Resolve IPv4 and IPv6 in parallel with a timeout.
@@ -295,8 +341,29 @@ impl From<TokioResolver> for DnsResolver {
     fn from(resolver: TokioResolver) -> Self {
         #[cfg(target_os = "wasi")]
         let resolver = Resolver::fixed(resolver);
-        DnsResolver(resolver)
+        DnsResolver {
+            resolver,
+            addr_lookup: AddrLookup::Hickory,
+        }
     }
+}
+
+/// The addresses of one family that the operating system's resolver returns
+/// for `host`.
+#[cfg(not(target_os = "wasi"))]
+async fn system_lookup(host: String, ipv6: bool, timeout: Duration) -> Result<Vec<IpAddr>> {
+    let addrs = time::timeout(timeout, tokio::net::lookup_host((host.as_str(), 0))).await??;
+    let addrs: Vec<IpAddr> = addrs
+        .map(|addr| addr.ip())
+        .filter(|ip| ip.is_ipv6() == ipv6)
+        .collect();
+    if addrs.is_empty() {
+        bail!(
+            "no {} address for {host}",
+            if ipv6 { "IPv6" } else { "IPv4" }
+        );
+    }
+    Ok(addrs)
 }
 
 /// TXT records returned from [`DnsResolver::lookup_txt`]
@@ -414,6 +481,31 @@ pub(crate) mod tests {
     use tracing_test::traced_test;
 
     use super::*;
+
+    #[cfg(not(target_os = "wasi"))]
+    #[tokio::test]
+    #[traced_test]
+    async fn system_addr_lookup_returns_only_the_asked_family() {
+        let resolver = DnsResolver {
+            addr_lookup: AddrLookup::System,
+            ..DnsResolver::with_nameserver("127.0.0.1:1".parse().unwrap())
+        };
+        // The nameserver above answers nothing, so an answer proves the
+        // operating system's resolver was used.
+        let v4: Vec<_> = resolver
+            .lookup_ipv4("localhost", Duration::from_secs(5))
+            .await
+            .unwrap()
+            .collect();
+        assert!(v4.contains(&IpAddr::from([127, 0, 0, 1])), "{v4:?}");
+        assert!(v4.iter().all(IpAddr::is_ipv4), "{v4:?}");
+
+        let url: Url = "https://127.0.0.1./".parse().unwrap();
+        assert!(resolver
+            .resolve_host(&url, false, Duration::from_secs(5))
+            .await
+            .is_ok());
+    }
 
     #[tokio::test]
     #[traced_test]

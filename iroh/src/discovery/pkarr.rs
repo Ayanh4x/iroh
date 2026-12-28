@@ -97,6 +97,10 @@ pub const DEFAULT_PKARR_TTL: u32 = 30;
 /// Interval in which to republish the node info even if unchanged: 5 minutes.
 pub const DEFAULT_REPUBLISH_INTERVAL: Duration = Duration::from_secs(60 * 5);
 
+/// How long [`PkarrResolver`] waits for the pkarr relay, which may accept a request and never
+/// answer it.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Publisher of node discovery information to a [pkarr] relay.
 ///
 /// This publisher uses HTTP to publish node discovery information to a pkarr relay
@@ -325,7 +329,8 @@ impl Discovery for PkarrResolver {
     fn resolve(&self, _ep: Endpoint, node_id: NodeId) -> Option<BoxStream<Result<DiscoveryItem>>> {
         let pkarr_client = self.pkarr_client.clone();
         let fut = async move {
-            let signed_packet = pkarr_client.resolve(node_id).await?;
+            let signed_packet =
+                time::timeout(RESOLVE_TIMEOUT, pkarr_client.resolve(node_id)).await??;
             let info = NodeInfo::from_pkarr_signed_packet(&signed_packet)?;
             let item = DiscoveryItem::new(info, "pkarr", None);
             Ok(item)
@@ -404,6 +409,32 @@ impl PkarrRelayClient {
             ))
         }
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use n0_future::StreamExt;
+    use tokio::net::TcpListener;
+
+    use super::*;
+    use crate::RelayMode;
+
+    #[tokio::test]
+    async fn resolve_ends_when_the_relay_never_answers() -> Result<()> {
+        // Connections are accepted by the operating system, but nobody reads the request.
+        let relay = TcpListener::bind("127.0.0.1:0").await?;
+        let resolver = PkarrResolver::new(format!("http://{}/", relay.local_addr()?).parse()?);
+        let ep = Endpoint::builder()
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await?;
+        let node_id = SecretKey::generate(rand::thread_rng()).public();
+
+        let mut stream = resolver.resolve(ep, node_id).expect("resolves");
+        let item = time::timeout(RESOLVE_TIMEOUT * 2, stream.next()).await?;
+        assert!(item.expect("one result").is_err());
         Ok(())
     }
 }
