@@ -492,10 +492,8 @@ impl DiscoveryTask {
                     // Send the discovery item to the subscribers of the discovery broadcast stream.
                     ep.discovery_subscribers().send(r);
                 }
-                Some(Err(err)) => {
-                    warn!(?err, "discovery service produced error");
-                    break;
-                }
+                // Other services may still find the node.
+                Some(Err(err)) => warn!(?err, "discovery service produced error"),
                 None => break,
             }
         }
@@ -693,6 +691,18 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct FailingDiscovery;
+    impl Discovery for FailingDiscovery {
+        fn resolve(
+            &self,
+            _endpoint: Endpoint,
+            _node_id: NodeId,
+        ) -> Option<BoxStream<Result<DiscoveryItem>>> {
+            Some(n0_future::stream::once(Err(anyhow!("lookup failed"))).boxed())
+        }
+    }
+
     const TEST_ALPN: &[u8] = b"n0/iroh/test";
 
     /// This is a smoke test for our discovery mechanism.
@@ -743,6 +753,29 @@ mod tests {
             .connect(ep1_addr, TEST_ALPN)
             .await
             .context("connecting")?;
+        Ok(())
+    }
+
+    /// A discovery that fails before another one finds the address must not end the search.
+    #[tokio::test]
+    #[traced_test]
+    async fn endpoint_discovery_combined_with_failing() -> anyhow::Result<()> {
+        let disco_shared = TestDiscoveryShared::default();
+        let (ep1, _guard1) = {
+            let secret = SecretKey::generate(rand::thread_rng());
+            let disco = disco_shared.create_discovery(secret.public());
+            new_endpoint(secret, disco).await
+        };
+        let (ep2, _guard2) = {
+            let secret = SecretKey::generate(rand::thread_rng());
+            let mut disco = ConcurrentDiscovery::empty();
+            disco.add(FailingDiscovery);
+            disco.add(disco_shared.create_discovery(secret.public()));
+            new_endpoint(secret, disco).await
+        };
+        // wait for our address to be updated and thus published at least once
+        ep1.node_addr().await?;
+        let _conn = ep2.connect(ep1.node_id(), TEST_ALPN).await?;
         Ok(())
     }
 
