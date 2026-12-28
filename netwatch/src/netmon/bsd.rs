@@ -1,14 +1,13 @@
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-use libc::{RTAX_DST, RTAX_IFP};
 use n0_error::stack_error;
 use tokio::{io::AsyncReadExt, sync::mpsc};
 use tokio_util::task::AbortOnDropHandle;
 use tracing::{trace, warn};
 
 use super::actor::NetworkMessage;
-#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
-use crate::interfaces::bsd::{RTAX_DST, RTAX_IFP};
-use crate::{interfaces::bsd::WireMessage, ip::is_link_local};
+use crate::{
+    interfaces::bsd::{RTAX_DST, RTAX_IFP, WireMessage},
+    ip::is_link_local,
+};
 
 #[derive(Debug)]
 pub(super) struct RouteMonitor {
